@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>강의 녹음·번역</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f6f4ee;--card:#fff;--ink:#1d2320;--dim:#6b716d;--line:#e3e0d6;--accent:#2f6f5e;--accent-2:#d0653b;--ko:#1b3f68}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14201c;--card:#1c2b25;--ink:#f2edDf;--dim:#b9bdae;--line:#2f3f38;--accent:#8fb5a6;--accent-2:#e08a65;--ko:#a9c7ea}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,"Pretendard",system-ui,sans-serif;padding:16px;max-width:1280px;margin:0 auto}
+h1{font-size:1.15rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.badge{font-size:.72rem;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:.1rem .55rem}
+.bar{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.8rem 0}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:.45rem .7rem}
+input[type=text]{min-width:14rem;flex:1}
+button{cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+button.danger{background:var(--accent-2);color:#fff;border-color:var(--accent-2);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.grid{display:grid;grid-template-columns:1fr 360px;gap:1rem}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:.8rem;padding:.9rem}
+.card h2{font-size:.95rem;margin-bottom:.5rem;display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+#transcript{height:70vh;overflow:auto;padding-right:.3rem}
+.seg{padding:.45rem 0;border-bottom:1px dashed var(--line)}
+.seg .t{font-size:.72rem;color:var(--dim)}
+.seg .en{color:var(--ink)}
+.seg .ko{color:var(--ko);font-weight:500;margin-top:.15rem}
+.seg.pending .ko{opacity:.5;font-style:italic}
+.status{font-size:.85rem;color:var(--dim)}
+.rec{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:#bbb;margin-right:.3rem}
+.rec.on{background:#d33;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+#meter{width:80px;height:8px;background:var(--line);border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle}
+#meter i{display:block;height:100%;width:0;background:var(--accent)}
+#predict{font-size:.9rem}
+#predict ol{padding-left:1.2rem}
+#predict li{margin:.4rem 0}
+#predict .q{font-style:italic;color:var(--ko)}
+#predict .l{font-size:.78rem;color:var(--dim)}
+#summary{font-size:.85rem;white-space:pre-wrap;max-height:40vh;overflow:auto;margin-top:.5rem;border-top:1px solid var(--line);padding-top:.5rem}
+.row{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+small{color:var(--dim)}
+.err{color:var(--accent-2);font-size:.85rem}
+</style>
+</head>
+<body>
+<h1>강의 녹음·번역 <span class="badge" id="cfg">…</span></h1>
+
+<div class="bar">
+  <select id="sessions" title="세션"></select>
+  <input type="text" id="title" placeholder="세션 제목 (예: Module 6 – 외부 요인)">
+  <button id="newSession">새 세션</button>
+</div>
+
+<div class="bar">
+  <select id="mic" title="마이크"></select>
+  <select id="mode" title="전사 방식">
+    <option value="server">서버 STT(Whisper)</option>
+    <option value="browser">브라우저 음성인식</option>
+  </select>
+  <select id="chunk" title="청크 길이">
+    <option value="15">15초</option><option value="30" selected>30초</option><option value="60">60초</option>
+  </select>
+  <button id="start" class="primary">● 녹음 시작</button>
+  <button id="stop" class="danger" disabled>■ 정지</button>
+  <span class="status"><i class="rec" id="recdot"></i><span id="timer">00:00</span> <span id="meter"><i></i></span> <span id="state"></span></span>
+</div>
+<div class="err" id="err"></div>
+
+<div class="grid">
+  <div class="card">
+    <h2>실시간 전사·번역 <label><input type="checkbox" id="autoscroll" checked> 자동 스크롤</label></h2>
+    <div id="transcript"></div>
+  </div>
+  <div>
+    <div class="card" style="margin-bottom:1rem">
+      <h2>토픽 예측 <span class="row"><select id="autopredict"><option value="0">자동 끔</option><option value="2">2분마다</option><option value="5" selected>5분마다</option></select><button id="predictNow">지금 예측</button></span></h2>
+      <div id="predict"><small>녹음이 쌓이면 다음 30~120초에 나올 주제와 질문을 제안합니다.</small></div>
+    </div>
+    <div class="card">
+      <h2>요약·내보내기</h2>
+      <div class="row">
+        <button id="summarize" class="primary">요약 생성</button>
+        <a id="dlmd" href="#" download><button>회의록 .md</button></a>
+        <a id="dljson" href="#" download><button>.json</button></a>
+      </div>
+      <small>요약을 생성하면 서버 sessions/&lt;id&gt;/ 에 기존 앱과 같은 형식의 .md/.json 이 저장됩니다.</small>
+      <div id="summary"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const api = async (path, opt={}) => {
+  const r = await fetch('/api'+path, opt);
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  return r.json();
+};
+let sid = null, segCount = 0, recorder = null, stream = null, chunkTimer = null, uploads = Promise.resolve();
+let startedAt = 0, recognition = null, predictTimer = null, audioCtx = null, meterRaf = null;
+
+function err(m){ $('#err').textContent = m || ''; }
+function state(m){ $('#state').textContent = m || ''; }
+function fmt(s){ s=Math.floor(s); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
+
+async function loadConfig(){
+  const c = await api('/config');
+  $('#cfg').textContent = `STT: ${c.stt_provider} · ${c.model} · ${c.src_lang}→${c.tgt_lang}`;
+  if (c.stt_provider === 'none') $('#mode').value = 'browser';
+}
+async function loadSessions(){
+  const list = await api('/sessions');
+  const sel = $('#sessions'); sel.innerHTML = '<option value="">— 세션 선택 —</option>';
+  for (const s of list) { const o = document.createElement('option'); o.value = s.id; o.textContent = `${s.id} ${s.title||''} (${s.segments}문장${s.has_summary?' · 요약':''})`; sel.appendChild(o); }
+  if (sid) sel.value = sid;
+}
+async function openSession(id){
+  sid = id; segCount = 0; $('#transcript').innerHTML = ''; $('#summary').textContent = ''; $('#predict').innerHTML = '';
+  const s = await api('/sessions/'+id);
+  $('#title').value = s.title || '';
+  for (const seg of s.segments) addSeg(seg);
+  if (s.summary_md) $('#summary').textContent = s.summary_md;
+  if (s.prediction) showPrediction(s.prediction);
+  $('#dlmd').href = `/api/sessions/${id}/export.md`; $('#dlmd').download = `${id}.md`;
+  $('#dljson').href = `/api/sessions/${id}/export.json`; $('#dljson').download = `${id}.json`;
+  $('#sessions').value = id;
+}
+async function newSession(){
+  const s = await api('/sessions', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({title: $('#title').value})});
+  await loadSessions(); await openSession(s.id);
+}
+function addSeg(seg){
+  segCount++;
+  const d = document.createElement('div'); d.className = 'seg' + (seg.ko ? '' : ' pending'); d.id = 'seg-'+seg.id;
+  d.innerHTML = `<div class="t">[${seg.t}] ${seg.id}</div><div class="en"></div><div class="ko"></div>`;
+  d.querySelector('.en').textContent = seg.en; d.querySelector('.ko').textContent = seg.ko || '번역 중…';
+  $('#transcript').appendChild(d);
+  if ($('#autoscroll').checked) d.scrollIntoView({block:'end'});
+}
+function showPrediction(p){
+  const box = $('#predict'); box.innerHTML = '';
+  const c = document.createElement('p'); c.textContent = p.context; box.appendChild(c);
+  const ol = document.createElement('ol');
+  for (const it of p.items) { const li = document.createElement('li'); li.innerHTML = `<b></b><div class="q"></div><div class="l"></div>`; li.querySelector('b').textContent = it.topic; li.querySelector('.q').textContent = '“'+it.question+'”'; li.querySelector('.l').textContent = it.link||''; ol.appendChild(li); }
+  box.appendChild(ol);
+  const t = document.createElement('small'); t.textContent = '갱신 ' + (p.at||''); box.appendChild(t);
+}
+
+// ---------- mic ----------
+async function listMics(){
+  try { const tmp = await navigator.mediaDevices.getUserMedia({audio:true}); tmp.getTracks().forEach(t=>t.stop()); } catch(e) { err('마이크 권한이 필요합니다: '+e.message); }
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+  const sel = $('#mic'); sel.innerHTML = '';
+  for (const d of devs) { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || `마이크 ${sel.length+1}`; sel.appendChild(o); }
+}
+function pickMime(){ for (const m of ['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus']) if (MediaRecorder.isTypeSupported(m)) return m; return ''; }
+function ext(mime){ return mime.includes('mp4') ? 'mp4' : mime.includes('ogg') ? 'ogg' : 'webm'; }
+
+async function start(){
+  err('');
+  if (!sid) await newSession();
+  const deviceId = $('#mic').value;
+  stream = await navigator.mediaDevices.getUserMedia({audio: deviceId ? {deviceId:{exact:deviceId}, echoCancellation:false, noiseSuppression:true} : true});
+  startedAt = performance.now();
+  $('#start').disabled = true; $('#stop').disabled = false; $('#recdot').classList.add('on');
+  setInterval(()=>{ if (stream) $('#timer').textContent = fmt((performance.now()-startedAt)/1000); }, 500);
+  startMeter();
+  startChunkLoop();
+  if ($('#mode').value === 'browser') startRecognition();
+  schedulePredict();
+  state('녹음 중');
+}
+function startChunkLoop(){
+  const mime = pickMime();
+  const run = () => {
+    const rec = new MediaRecorder(stream, mime ? {mimeType: mime} : undefined);
+    recorder = rec;
+    const parts = []; const off = (performance.now()-startedAt)/1000;
+    rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    // `rec` is captured here: by the time onstop fires after 정지, `recorder` is already null.
+    rec.onstop = () => queueUpload(new Blob(parts, {type: rec.mimeType}), off, ext(rec.mimeType));
+    rec.start();
+    chunkTimer = setTimeout(() => { if (recorder && recorder.state === 'recording') { recorder.stop(); if (stream) run(); } }, +$('#chunk').value * 1000);
+  };
+  run();
+}
+function queueUpload(blob, offset, extension){
+  const archive = $('#mode').value === 'browser';
+  uploads = uploads.then(async () => {
+    if (blob.size < 1000) return;
+    state(archive ? '오디오 저장 중…' : '전사·번역 중…');
+    const fd = new FormData(); fd.append('file', blob, `chunk.${extension}`); fd.append('offset', String(offset)); fd.append('archive', String(archive));
+    try { const r = await api(`/sessions/${sid}/chunk`, {method:'POST', body: fd}); for (const s of r.added) addSeg(s); err(''); }
+    catch(e) { err('청크 처리 실패: '+e.message); }
+    finally { state(stream ? '녹음 중' : '정지됨'); }
+  });
+}
+function startRecognition(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { err('이 브라우저는 음성인식(Web Speech API)을 지원하지 않습니다. Chrome/Edge를 사용하거나 서버 STT를 선택하세요.'); return; }
+  recognition = new SR(); recognition.continuous = true; recognition.interimResults = false; recognition.lang = 'en-US';
+  recognition.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) sendText(e.results[i][0].transcript); };
+  recognition.onerror = e => { if (e.error !== 'no-speech') err('음성인식 오류: '+e.error); };
+  recognition.onend = () => { if (stream) try { recognition.start(); } catch {} };
+  recognition.start();
+}
+function sendText(text){
+  const t = (performance.now()-startedAt)/1000;
+  uploads = uploads.then(async () => { try { const r = await api(`/sessions/${sid}/text`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text, end: t})}); for (const s of r.added) addSeg(s); } catch(e) { err('번역 실패: '+e.message); } });
+}
+async function stop(){
+  clearTimeout(chunkTimer); clearInterval(predictTimer); predictTimer = null;
+  if (recognition) { recognition.onend = null; recognition.stop(); recognition = null; }
+  if (recorder && recorder.state === 'recording') recorder.stop();
+  recorder = null;
+  if (stream) stream.getTracks().forEach(t=>t.stop()); stream = null;
+  stopMeter();
+  $('#start').disabled = false; $('#stop').disabled = true; $('#recdot').classList.remove('on');
+  state('마지막 청크 처리 중…'); await uploads; state('정지됨'); await loadSessions();
+}
+function startMeter(){
+  audioCtx = new (window.AudioContext||window.webkitAudioContext)(); const src = audioCtx.createMediaStreamSource(stream); const an = audioCtx.createAnalyser(); an.fftSize = 512; src.connect(an);
+  const buf = new Uint8Array(an.frequencyBinCount);
+  const tick = () => { an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v-128)); $('#meter i').style.width = Math.min(100, m*100/64)+'%'; meterRaf = requestAnimationFrame(tick); };
+  tick();
+}
+function stopMeter(){ cancelAnimationFrame(meterRaf); if (audioCtx) audioCtx.close(); audioCtx = null; $('#meter i').style.width = '0'; }
+
+// ---------- analysis ----------
+function schedulePredict(){
+  clearInterval(predictTimer); const m = +$('#autopredict').value;
+  if (m > 0) predictTimer = setInterval(predictNow, m*60*1000);
+}
+async function predictNow(){
+  if (!sid) return; $('#predictNow').disabled = true;
+  try { showPrediction(await api(`/sessions/${sid}/predict`, {method:'POST'})); } catch(e) { err('예측 실패: '+e.message); } finally { $('#predictNow').disabled = false; }
+}
+async function summarize(){
+  if (!sid) return; $('#summarize').disabled = true; $('#summary').textContent = '요약 생성 중… (수 분 걸릴 수 있습니다)';
+  try { await uploads; const r = await api(`/sessions/${sid}/summary`, {method:'POST'}); $('#summary').textContent = r.summary_md; await loadSessions(); }
+  catch(e) { err('요약 실패: '+e.message); $('#summary').textContent = ''; } finally { $('#summarize').disabled = false; }
+}
+
+$('#start').onclick = () => start().catch(e => { err('시작 실패: '+e.message); $('#start').disabled = false; });
+$('#stop').onclick = stop;
+$('#newSession').onclick = newSession;
+$('#sessions').onchange = e => { if (e.target.value) openSession(e.target.value); };
+$('#predictNow').onclick = predictNow;
+$('#summarize').onclick = summarize;
+$('#autopredict').onchange = () => { if (stream) schedulePredict(); };
+$('#title').onchange = () => {};
+window.addEventListener('beforeunload', e => { if (stream) { e.preventDefault(); e.returnValue = ''; } });
+
+loadConfig().catch(e=>err(e.message)); loadSessions().then(async list => { const first = $('#sessions').options[1]; if (first) await openSession(first.value); }); listMics();
+</script>
+</body>
+</html>
